@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current State
 
-Milestone 1 (backend foundation) is in progress: `apps/web` (React/Vite frontend) and `apps/api` + `packages/database` (FastAPI + async SQLAlchemy + Alembic, Postgres via Docker) are scaffolded and working end-to-end for a single entity (`Customer`) — full CRUD, migrations, and a `/health` check. The other seven entities from the DB schema in `Projectcontext.md` (Orders, Products, Employees, Meetings, Support Tickets, Invoices, Tasks) still need models/schemas/repositories/routes following the same `Customer` pattern. No LangGraph, RAG, or AI wiring exists yet — don't build later-milestone features ahead of this.
+Milestone 1 (backend foundation) is complete: `apps/web` (React/Vite frontend) and `apps/api` + `packages/database` (FastAPI + async SQLAlchemy + Alembic, Postgres via Docker) are scaffolded and working end-to-end for all 8 entities from the DB schema in `Projectcontext.md` — Customers, Products, Employees, Orders, Meetings, Support Tickets, Invoices, Tasks — each with full CRUD (model, Pydantic schema, repository, route), migrated into Postgres, plus a `/health` check. JWT authentication protects every business route, and the database is seeded with realistic fake data. No LangGraph, RAG, or AI wiring exists yet — don't build later-milestone features ahead of this; Milestone 2 (LLM → SQL tool) is next.
 
 **Do not invent commands beyond what's below.** Only `apps/web` and `apps/api`/`packages/database` have real tooling right now; `apps/worker` and the `packages/agents|graph|tools|rag|ai|prompts` directories are still empty placeholders from the planned layout.
 
@@ -21,8 +21,20 @@ Backend (`apps/api` + `packages/database`) — single shared venv at repo-root `
 - `./.venv/Scripts/python.exe -m alembic upgrade head` — apply migrations
 - `cd apps/api && PYTHONPATH=../.. ../../.venv/Scripts/python.exe -m uvicorn app.main:app --reload` — run the API (http://127.0.0.1:8000, docs at `/docs`)
 - `./.venv/Scripts/python.exe -m pip install -e "./apps/api[dev]"` — (re)install after editing `apps/api/pyproject.toml`
+- `./.venv/Scripts/python.exe -m scripts.seed_database` — **wipes** (`TRUNCATE ... RESTART IDENTITY CASCADE`) and reseeds all 8 tables with fake data via `Faker` (`scripts/generate_fake_data.py` has the per-entity generators). Always creates a known login: `admin@opspilot.ai` / `admin123`. Re-runnable any time you want a fresh dataset — it's meant to be destructive on every run, not incremental.
 
 Env vars live in root `.env` (gitignored; copy from `.env.example`). `packages/database/config.py` loads it directly regardless of cwd.
+
+### Authentication
+
+Every business route (`/customers`, `/orders`, etc.) requires a Bearer JWT — only `/health` and `/auth/login` are open. Employees are the app's users (there's no separate "User" table); `Employee` has `email` + `hashed_password` (bcrypt, via `packages/shared/security.py`) alongside its business fields.
+
+- `POST /auth/login` — OAuth2 password flow (form-encoded `username`/`password`, not JSON — this is what makes Swagger's "Authorize" button at `/docs` work out of the box). Returns `{"access_token", "token_type"}`.
+- `GET /auth/me` — returns the current employee for a valid token; useful smoke test for the whole auth chain.
+- `apps/api/app/dependencies/auth.py`'s `get_current_employee` decodes the JWT and loads the `Employee`; every other router passes `dependencies=[Depends(get_current_employee)]` at the `APIRouter(...)` level (not per-endpoint) to protect all its routes at once.
+- JWT settings (`JWT_SECRET_KEY`, `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES`) live in `.env`, loaded via `packages/shared/config.py` — same `env_file=REPO_ROOT/.env` pattern as `packages/database/config.py`.
+- There's no public registration endpoint by design (internal-tool posture, not a SaaS signup flow) — new employees are created either by an already-authenticated `POST /employees` call or by the seed script writing directly to the DB.
+- For Thunder Client/curl testing: login first to get a token, then add `Authorization: Bearer <token>` to every subsequent request manually — Thunder Client doesn't share Swagger's built-in "Authorize once, apply everywhere" convenience.
 
 **Running the API in Docker instead of the venv** (`apps/api/Dockerfile`, image built with build context = repo root so it can `COPY packages/`):
 - `docker compose --env-file .env up -d --build api` — build (if changed) and run the API container on `localhost:8000`, alongside `postgres`
@@ -34,7 +46,10 @@ Env vars live in root `.env` (gitignored; copy from `.env.example`). `packages/d
 - `packages/database` is a shared package imported as `packages.database.*` — not pip-installed separately, just resolved via the repo root being on `sys.path` (hence running commands from repo root / setting `PYTHONPATH=../..`).
 - Layering: `apps/api/app/routes/*.py` → `packages/database/repositories/*.py` (session-scoped data access) → `packages/database/models/*.py` (SQLAlchemy). Pydantic request/response schemas live in `packages/schemas/*.py`, not inline in routes.
 - Routes commit (`await db.commit()`) themselves after repository calls; repositories only `flush()`/`refresh()`, they don't commit — keeps transaction boundaries at the request-handling layer.
-- `Customer` (`packages/database/models/customer.py`, `packages/schemas/customer.py`, `packages/database/repositories/customer_repository.py`, `apps/api/app/routes/customers.py`) is the reference implementation for adding the remaining entities.
+- `Customer` (`packages/database/models/customer.py`, `packages/schemas/customer.py`, `packages/database/repositories/customer_repository.py`, `apps/api/app/routes/customers.py`) was the original reference implementation; the other 7 entities (Products, Employees, Orders, Meetings, Support Tickets, Invoices, Tasks) follow the identical 4-file pattern and are all registered in `apps/api/app/main.py`. Foreign keys: `Order.customer_id/product_id`, `Meeting.employee_id/customer_id`, `SupportTicket.customer_id`, `Invoice.customer_id`, `Task.employee_id` — no ORM `relationship()`s defined, routes work with plain FK integer columns.
+- `packages/shared` holds cross-cutting utilities used by both `apps/api` and standalone scripts (not database- or API-specific) — currently just `security.py` (password hashing, JWT) + `config.py`.
+
+**Known environment quirk on this machine**: Docker Desktop's Postgres container has spontaneously exited mid-session multiple times (unrelated to anything in this repo — no crash logs, no OOM). If a command suddenly fails with `ConnectionRefusedError`/`asyncpg` errors after previously working, check `docker compose ps` first — the container may have silently stopped. Data survives (`pgdata` volume persists), so `docker compose --env-file .env up -d postgres` recovers it.
 
 ## What OpsPilot AI Is
 

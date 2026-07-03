@@ -1,11 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.dependencies.auth import get_current_employee
 from app.dependencies.db import get_db
 from packages.database.repositories.customer_repository import CustomerRepository
 from packages.schemas.customer import CustomerCreate, CustomerRead, CustomerUpdate
 
-router = APIRouter(prefix="/customers", tags=["customers"])
+router = APIRouter(
+    prefix="/customers", tags=["customers"], dependencies=[Depends(get_current_employee)]
+)
 
 
 @router.get("", response_model=list[CustomerRead])
