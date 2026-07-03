@@ -1,0 +1,12 @@
+.git
+.venv
+node_modules
+**/__pycache__
+**/*.pyc
+.env
+.env.*
+apps/web
+dist
+build
+.turbo
+.vite

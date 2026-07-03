@@ -4,9 +4,37 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current State
 
-This repository is **pre-implementation**. It currently contains only `Projectcontext.md`, the project's spec/vision document. There is no source code, no package manifests, no Docker setup, and no test suite yet.
+Milestone 1 (backend foundation) is in progress: `apps/web` (React/Vite frontend) and `apps/api` + `packages/database` (FastAPI + async SQLAlchemy + Alembic, Postgres via Docker) are scaffolded and working end-to-end for a single entity (`Customer`) — full CRUD, migrations, and a `/health` check. The other seven entities from the DB schema in `Projectcontext.md` (Orders, Products, Employees, Meetings, Support Tickets, Invoices, Tasks) still need models/schemas/repositories/routes following the same `Customer` pattern. No LangGraph, RAG, or AI wiring exists yet — don't build later-milestone features ahead of this.
 
-**Do not invent build/lint/test commands.** Until the scaffolding described below actually exists, there are none to run. When you scaffold a piece of this project, add the real commands for it to this file at that time (e.g. `pnpm --filter web dev`, `pytest apps/api`, `alembic upgrade head`), rather than assuming the ones implied by the planned stack.
+**Do not invent commands beyond what's below.** Only `apps/web` and `apps/api`/`packages/database` have real tooling right now; `apps/worker` and the `packages/agents|graph|tools|rag|ai|prompts` directories are still empty placeholders from the planned layout.
+
+### Commands
+
+Frontend (`apps/web`, from repo root):
+- `pnpm --filter @opspilot/web dev` — Vite dev server
+- `pnpm --filter @opspilot/web build` — production build (`tsc -b && vite build`)
+- `pnpm --filter @opspilot/web lint` — oxlint
+
+Backend (`apps/api` + `packages/database`) — single shared venv at repo-root `.venv`, all commands below run **from the repo root** (not from `apps/api`) so `packages.*` imports resolve:
+- `docker compose --env-file .env up -d postgres` — start local Postgres (mapped to host port 5433, since 5432 is already taken by an unrelated container on this machine — see `.env`)
+- `./.venv/Scripts/python.exe -m alembic revision --autogenerate -m "message"` — generate a migration after changing models in `packages/database/models/`
+- `./.venv/Scripts/python.exe -m alembic upgrade head` — apply migrations
+- `cd apps/api && PYTHONPATH=../.. ../../.venv/Scripts/python.exe -m uvicorn app.main:app --reload` — run the API (http://127.0.0.1:8000, docs at `/docs`)
+- `./.venv/Scripts/python.exe -m pip install -e "./apps/api[dev]"` — (re)install after editing `apps/api/pyproject.toml`
+
+Env vars live in root `.env` (gitignored; copy from `.env.example`). `packages/database/config.py` loads it directly regardless of cwd.
+
+**Running the API in Docker instead of the venv** (`apps/api/Dockerfile`, image built with build context = repo root so it can `COPY packages/`):
+- `docker compose --env-file .env up -d --build api` — build (if changed) and run the API container on `localhost:8000`, alongside `postgres`
+- The `api` service talks to Postgres over the internal Docker network as `postgres:5432` (the service name, not `localhost:5433` — that host-mapped port is only reachable from outside the compose network). This is set via the `DATABASE_URL` env var in `docker-compose.yml`, which overrides the `.env`-file value that `packages/database/config.py` would otherwise load (the `.env` file itself isn't copied into the image — `.dockerignore` excludes it).
+- Prefer running the API from the venv (`--reload`) during active development — it restarts instantly on save. Use the Docker container to check it actually works containerized, or as a step toward eventually running the whole stack (`api` + `worker` + `postgres` + `qdrant` + `redis`) via one `docker compose up`.
+
+### Backend architecture notes
+
+- `packages/database` is a shared package imported as `packages.database.*` — not pip-installed separately, just resolved via the repo root being on `sys.path` (hence running commands from repo root / setting `PYTHONPATH=../..`).
+- Layering: `apps/api/app/routes/*.py` → `packages/database/repositories/*.py` (session-scoped data access) → `packages/database/models/*.py` (SQLAlchemy). Pydantic request/response schemas live in `packages/schemas/*.py`, not inline in routes.
+- Routes commit (`await db.commit()`) themselves after repository calls; repositories only `flush()`/`refresh()`, they don't commit — keeps transaction boundaries at the request-handling layer.
+- `Customer` (`packages/database/models/customer.py`, `packages/schemas/customer.py`, `packages/database/repositories/customer_repository.py`, `apps/api/app/routes/customers.py`) is the reference implementation for adding the remaining entities.
 
 ## What OpsPilot AI Is
 
