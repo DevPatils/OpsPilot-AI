@@ -1,0 +1,66 @@
+# --- Secrets / environment ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+credentials.json
+secrets/
+
+# --- Node / pnpm ---
+node_modules/
+.pnpm-store/
+dist/
+dist-ssr/
+build/
+.turbo/
+.vite/
+*.tsbuildinfo
+*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Infrastructure / data volumes ---
+infrastructure/postgres/data/
+infrastructure/qdrant/storage/
+infrastructure/redis/data/
+*.rdb
+*.sqlite3
+
+# --- Logs ---
+logs/
+*.log
+
+# --- Editor / OS ---
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# --- Misc caches ---
+.cache/
+coverage/
+.ipynb_checkpoints/
